@@ -754,6 +754,8 @@ else:
                         "options":        {},
                     })
                     st.write(f"Rundeck Execution: {exec_status}")
+                    st.write("### AI Decision Trace")
+                    st.json(result)
                 except Exception as e:
                     st.error(str(e))
 

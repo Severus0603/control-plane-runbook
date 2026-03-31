@@ -1,4 +1,5 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel
 from services.jira import get_ticket
 from services.llm import analyze_ticket
 from services.rundeck_executor import RundeckExecutor
@@ -27,6 +28,24 @@ Priority: {ticket['priority']}
         "ticket": ticket,
         "plan": plan
     }
+
+
+class ControlPlaneRequest(BaseModel):
+    ticket_id: str
+
+
+@app.post("/run-control-plane")
+def run_control_plane(body: ControlPlaneRequest):
+    try:
+        from workflow.langgraph_pipeline import run
+        result = run(body.ticket_id)
+        return {
+         "status": "success",
+        "ticket_id": body.ticket_id,
+        "data": result
+    }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 @app.post("/execute-runbook")

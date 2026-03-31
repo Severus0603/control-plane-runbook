@@ -3,8 +3,10 @@ from typing import TypedDict, Optional
 from langgraph.graph import StateGraph, END
 
 from services.jira_context import build_full_ticket_context
+from tools.mcp_tools import call_tool
 from services.test_case_generator import generate_test_cases
 from services.llm import build_execution_brief
+from decision_engine.llm_client import call_llm
 from decision_engine.runbook_builder import analyze_ticket
 from decision_engine.go_no_go import generate_go_no_go
 
@@ -26,7 +28,26 @@ class PipelineState(TypedDict):
 # ─────────────────────────────────────────────────────────
 
 def fetch_context(state: PipelineState) -> dict:
-    context = build_full_ticket_context(state["ticket_key"])
+    import json
+    ticket_key = state["ticket_key"]
+
+    prompt = f"""You are an AI agent. Available tools:
+1. get_jira_ticket(ticket_id)
+2. search_confluence(query)
+
+Given input ticket_id: {ticket_key}
+Return JSON:
+{{"tool": "tool_name", "params": {{...}}}}"""
+
+    try:
+        raw = call_llm(prompt, temperature=0.0, timeout=30)
+        decision = json.loads(raw)
+        ticket = call_tool(decision["tool"], decision["params"])
+    except Exception:
+        ticket = {"error": "tool selection failed"}
+
+    context = build_full_ticket_context(ticket_key)
+    context["ticket"] = ticket
     return {"context": context}
 
 
