@@ -9,6 +9,7 @@ from services.jira_search import smart_search
 from services.llm import analyze_ticket, build_execution_brief, detect_ticket_groups
 from services.test_case_generator import generate_test_cases
 from services.confluence_search import search_confluence, format_confluence_context
+from workflow.langgraph_pipeline import run
 
 
 st.set_page_config(layout="wide", page_title="AI Generated Runbook")
@@ -158,16 +159,25 @@ else:
                 st.session_state["sd_sprint_tc_keys"] = all_keys
                 progress = st.progress(0)
                 status   = st.empty()
-                for i, key in enumerate(all_keys):
-                    status.info(f"Generating test cases for {key} ({i+1}/{len(all_keys)})...")
+                selected = st.session_state.get("sd_selected", [])
+                for i, key in enumerate(selected):
+                    status.info(f"Processing {key} via LangGraph...")
                     try:
-                        ctx = build_full_ticket_context(key)
-                        res = generate_test_cases(ctx)
-                        st.session_state["sd_sprint_tc"][key] = {"context": ctx, "test_cases": res}
+                        result = run(key)
+
+                        st.session_state["sd_sprint_tc"][key] = {
+                            "context": result.get("context"),
+                            "test_cases": result.get("test_cases"),
+                            "plan": result.get("plan"),
+                            "recommendation": result.get("recommendation"),
+                        }
+
                     except Exception as e:
                         st.session_state["sd_sprint_tc"][key] = {"error": str(e)}
-                    progress.progress((i + 1) / len(all_keys))
-                status.success(f"✅ Done — {len(all_keys)} tickets processed")
+
+                    progress.progress((i + 1) / len(selected))
+
+                status.success(f"✅ Done — {len(selected)} tickets processed")
 
                 # Auto-load first successful ticket — use already-fetched context
                 # Avoids second API call and silent failure that caused the stuck state
@@ -734,6 +744,16 @@ else:
                     )
                     st.session_state["go_no_go"]              = result
                     st.session_state["runtime_metrics_used"]  = RUNTIME_METRICS
+
+                    from services.rundeck_executor import trigger_rundeck_if_go
+                    exec_status = trigger_rundeck_if_go({
+                        "recommendation": result,
+                        "ticket":         st.session_state["ticket"],
+                        "plan":           st.session_state["plan"],
+                        "context":        st.session_state.get("context", {}),
+                        "options":        {},
+                    })
+                    st.write(f"Rundeck Execution: {exec_status}")
                 except Exception as e:
                     st.error(str(e))
 

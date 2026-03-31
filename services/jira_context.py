@@ -405,3 +405,36 @@ def build_full_ticket_context(ticket_key: str) -> dict:
         "created": created,
         "updated": updated,
     }
+
+
+# ─────────────────────────────────────────────────────────
+# Flat ticket fetch — same shape as services/jira.get_ticket()
+# jira.py delegates here; callers of get_ticket() are unaffected.
+# ─────────────────────────────────────────────────────────
+
+def get_ticket_flat(ticket_key: str) -> dict:
+    """
+    Returns a flat ticket dict identical in shape to services/jira.get_ticket():
+      key, summary, description, priority, status, issuetype, project, fixVersion
+    Uses extract_adf_text for description (full recursive parse).
+    """
+    url  = f"{JIRA_BASE}/rest/api/3/issue/{ticket_key}?expand=names,changelog"
+    data = _get(url)
+    fields = data.get("fields", {})
+
+    description = extract_adf_text(fields.get("description"))
+
+    version = None
+    if fields.get("fixVersions"):
+        version = fields["fixVersions"][0]["name"]
+
+    return {
+        "key":         data["key"],
+        "summary":     fields.get("summary", ""),
+        "description": description,
+        "priority":    fields.get("priority",  {}).get("name", "Medium"),
+        "status":      fields.get("status",    {}).get("name", ""),
+        "issuetype":   fields.get("issuetype", {}).get("name", ""),
+        "project":     fields.get("project",   {}).get("key",  ""),
+        "fixVersion":  version or "auto",
+    }

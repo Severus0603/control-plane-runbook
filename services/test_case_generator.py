@@ -1,15 +1,8 @@
-import os
 import json
 import time
 import re
-import requests
-from dotenv import load_dotenv
 
-load_dotenv()
-
-BASE_URL = os.getenv("GROQ_BASE_URL")
-API_KEY  = os.getenv("GROQ_API_KEY")
-MODEL    = os.getenv("GROQ_MODEL")
+from decision_engine.llm_client import call_llm
 
 
 # ─────────────────────────────────────────────────────────
@@ -483,22 +476,7 @@ def generate_test_cases(jira_context: dict) -> dict:
             if attempt > 0:
                 time.sleep(2 * attempt)
 
-            response = requests.post(
-                BASE_URL,
-                headers={
-                    "Authorization": f"Bearer {API_KEY}",
-                    "Content-Type":  "application/json"
-                },
-                json={
-                    "model":       MODEL,
-                    "messages":    [{"role": "user", "content": prompt}],
-                    "temperature": 0.0,   # zero temperature = no creativity = no hallucination
-                },
-                timeout=120
-            )
-            response.raise_for_status()
-
-            content = response.json()["choices"][0]["message"]["content"]
+            content = call_llm(prompt, temperature=0.0, timeout=120)  # zero temperature = no creativity = no hallucination
             result  = _parse_response(content)
 
             suite = result.get("test_suite", [])

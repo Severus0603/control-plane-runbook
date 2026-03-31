@@ -251,3 +251,20 @@ class RundeckExecutor(ExecutorInterface):
         base    = os.getenv("RUNDECK_BASE_URL", "")
         project = os.getenv("RUNDECK_PROJECT", "")
         return f"{base}/project/{project}/execution/show/{execution_id}"
+
+
+def trigger_rundeck_if_go(result: dict) -> str:
+    """
+    Trigger Rundeck execution only if AI decision is GO
+    """
+    rec = result.get("recommendation", {})
+    if rec.get("verdict") == "GO" and float(rec.get("confidence", 0)) >= 0.7:
+        executor = RundeckExecutor()
+        executor.run_groups(
+            ticket=result["ticket"],
+            plan=result["plan"],
+            options=result.get("options", {}),
+            context=result.get("context", {}),
+        )
+        return "TRIGGERED"
+    return "SKIPPED"

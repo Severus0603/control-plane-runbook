@@ -4,15 +4,9 @@
 # executable Rundeck health check commands.
 # These run AFTER deployment to verify success criteria.
 
-import os
-import requests
-from dotenv import load_dotenv
+import json
 
-load_dotenv()
-
-BASE_URL = os.getenv("GROQ_BASE_URL")
-API_KEY  = os.getenv("GROQ_API_KEY")
-MODEL    = os.getenv("GROQ_MODEL")
+from decision_engine.llm_client import call_llm
 
 
 # ─────────────────────────────────────────────────────────
@@ -106,23 +100,7 @@ POST-DEPLOYMENT VERIFICATION TARGETS:
 {targets_text}
 """
 
-    response = requests.post(
-        BASE_URL,
-        headers={
-            "Authorization": f"Bearer {API_KEY}",
-            "Content-Type":  "application/json"
-        },
-        json={
-            "model":    MODEL,
-            "messages": [{"role": "user", "content": prompt}],
-            "temperature": 0.1
-        },
-        timeout=120
-    )
-
-    response.raise_for_status()
-
-    content = response.json()["choices"][0]["message"]["content"].strip()
+    content = call_llm(prompt, temperature=0.1, timeout=120)
 
     if content.startswith("```"):
         content = content.split("```")[1]
@@ -130,7 +108,6 @@ POST-DEPLOYMENT VERIFICATION TARGETS:
             content = content[4:]
         content = content.strip()
 
-    import json
     return json.loads(content)
 
 
