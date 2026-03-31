@@ -72,6 +72,7 @@ if mode == "🔑 Direct Ticket Key":
     if fetch_btn and jira_key:
         with st.spinner(f"Fetching {jira_key}..."):
             try:
+                print(f"[UI] Triggering pipeline for ticket: {jira_key}")
                 ticket = get_ticket(jira_key)
                 ctx    = build_full_ticket_context(jira_key)
                 st.session_state["ticket"]   = ticket
@@ -260,11 +261,15 @@ else:
                     progress = st.progress(0)
                     status   = st.empty()
                     for i, key in enumerate(selected):
-                        status.info(f"Generating test cases for {key}...")
+                        status.info(f"Processing {key} via LangGraph...")
                         try:
-                            ctx = build_full_ticket_context(key)
-                            res = generate_test_cases(ctx)
-                            st.session_state["sd_sprint_tc"][key] = {"context": ctx, "test_cases": res}
+                            result = run(key)
+                            st.session_state["sd_sprint_tc"][key] = {
+                                "context":        result.get("context"),
+                                "test_cases":     result.get("test_cases"),
+                                "plan":           result.get("plan"),
+                                "recommendation": result.get("recommendation"),
+                            }
                         except Exception as e:
                             st.session_state["sd_sprint_tc"][key] = {"error": str(e)}
                         progress.progress((i + 1) / len(selected))

@@ -30,6 +30,7 @@ class PipelineState(TypedDict):
 def fetch_context(state: PipelineState) -> dict:
     import json
     ticket_key = state["ticket_key"]
+    print("[FLOW] Fetching context")
 
     prompt = f"""You are an AI agent. Available tools:
 1. get_jira_ticket(ticket_id)
@@ -52,11 +53,13 @@ Return JSON:
 
 
 def generate_test_cases_node(state: PipelineState) -> dict:
+    print("[FLOW] Generating test cases")
     result = generate_test_cases(state["context"])
     return {"test_cases": result}
 
 
 def build_runbook(state: PipelineState) -> dict:
+    print("[FLOW] Building runbook")
     ctx = state["context"]
     ticket = {
         "key":         ctx["key"],
@@ -74,6 +77,7 @@ def build_runbook(state: PipelineState) -> dict:
 
 
 def get_recommendation(state: PipelineState) -> dict:
+    print("[FLOW] Making decision")
     result = generate_go_no_go(
         plan=state["plan"],
         test_cases=state["test_cases"],
@@ -110,6 +114,7 @@ pipeline = build_graph()
 # ─────────────────────────────────────────────────────────
 
 def run(ticket_key: str) -> dict:
+    print(f"[FLOW] Starting pipeline for ticket: {ticket_key}")
     return pipeline.invoke({
         "ticket_key":     ticket_key,
         "context":        None,

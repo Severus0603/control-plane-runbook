@@ -258,6 +258,7 @@ def trigger_rundeck_if_go(result: dict) -> str:
     Trigger Rundeck execution only if AI decision is GO
     """
     rec = result.get("recommendation", {})
+    print("[RUNDECK] Trigger check")
     if rec.get("verdict") == "GO" and float(rec.get("confidence", 0)) >= 0.7:
         executor = RundeckExecutor()
         executor.run_groups(
@@ -266,5 +267,7 @@ def trigger_rundeck_if_go(result: dict) -> str:
             options=result.get("options", {}),
             context=result.get("context", {}),
         )
+        print("[RUNDECK] Deployment triggered")
         return "TRIGGERED"
+    print("[RUNDECK] Skipped")
     return "SKIPPED"

@@ -92,4 +92,6 @@ def generate_go_no_go(plan: dict, test_cases: dict, sprint_summaries: list = Non
     if txt.startswith("```"):
         txt = txt.split("```")[1]
         if txt.startswith("json"): txt = txt[4:]
-    return json.loads(txt.strip())
+    result = json.loads(txt.strip())
+    print(f"[DECISION] Verdict: {result.get('verdict')}, Confidence: {result.get('confidence')}")
+    return result

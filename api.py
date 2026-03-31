@@ -37,6 +37,7 @@ class ControlPlaneRequest(BaseModel):
 @app.post("/run-control-plane")
 def run_control_plane(body: ControlPlaneRequest):
     try:
+        print(f"[API] Received request for ticket: {body.ticket_id}")
         from workflow.langgraph_pipeline import run
         result = run(body.ticket_id)
         return {
