@@ -1,15 +1,29 @@
-import json
-
-from decision_engine.llm_client import call_llm
+from decision_engine.llm_client import call_llm, parse_llm_json
 
 
 def generate_go_no_go(plan: dict, test_cases: dict, sprint_summaries: list = None, runtime_metrics: dict = None) -> dict:
-    groups     = plan.get("groups", [])
-    all_tests  = test_cases.get("test_suite", [])
+    # Normalise groups — must be a list of dicts
+    raw_groups = plan.get("groups") or []
+    groups = [g for g in raw_groups if isinstance(g, dict)] if isinstance(raw_groups, list) else []
+
+    # Normalise test_suite — may be a flat list or a dict keyed by priority
+    raw_suite = test_cases.get("test_suite", [])
+    if isinstance(raw_suite, dict):
+        # flatten {"P1": [...], "P2": [...]} into a single list
+        all_tests = []
+        for v in raw_suite.values():
+            if isinstance(v, list):
+                all_tests.extend([t for t in v if isinstance(t, dict)])
+    elif isinstance(raw_suite, list):
+        all_tests = [t for t in raw_suite if isinstance(t, dict)]
+    else:
+        all_tests = []
+
     p1_cases   = [t for t in all_tests if t.get("priority") == "P1"]
     p2_cases   = [t for t in all_tests if t.get("priority") == "P2"]
-    qa_notes   = test_cases.get("qa_notes", "")
-    risk_level = test_cases.get("risk_level", "Medium")
+    qa_notes   = str(test_cases.get("qa_notes") or "")
+    # risk_level from test_cases takes precedence; fall back to plan's risk_level
+    risk_level = str(test_cases.get("risk_level") or plan.get("risk_level") or "Medium")
     total      = len(all_tests)
     p1_count   = len(p1_cases)
     p2_count   = len(p2_cases)
@@ -19,18 +33,22 @@ def generate_go_no_go(plan: dict, test_cases: dict, sprint_summaries: list = Non
 
     groups_lines = []
     for g in groups:
-        groups_lines.append("  - " + g["name"] + " (" + g["type"] + ") tickets: " + ", ".join(g.get("tickets",[])))
-        groups_lines.append("    Rollback: " + g.get("rollback","NOT DEFINED"))
+        groups_lines.append("  - " + str(g.get("name","")) + " (" + str(g.get("type","")) + ") tickets: " + ", ".join(str(t) for t in g.get("tickets", [])))
+        groups_lines.append("    Rollback: " + str(g.get("rollback", "NOT DEFINED")))
     groups_text = chr(10).join(groups_lines)
 
     p1_lines = []
     for t in p1_cases:
-        p1_lines.append("  [" + t["id"] + "] " + t["title"] + " -> MUST PASS: " + t["expected_result"])
+        p1_lines.append("  [" + str(t.get("id","")) + "] " + str(t.get("title","")) + " -> MUST PASS: " + str(t.get("expected_result","")))
     p1_text = chr(10).join(p1_lines)
 
     sprint_text = ""
     if sprint_summaries:
-        sprint_text = "Sprint: " + ", ".join([s["key"] + " (" + s.get("issue_type","Task") + ")" for s in sprint_summaries])
+        sprint_lines = []
+        for s in sprint_summaries:
+            if isinstance(s, dict):
+                sprint_lines.append(str(s.get("key","")) + " (" + str(s.get("issue_type","Task")) + ")")
+        sprint_text = "Sprint: " + ", ".join(sprint_lines)
 
     prompt = (
         "You are a senior release manager making a Go/No-Go deployment decision.\n\n"
@@ -89,9 +107,12 @@ def generate_go_no_go(plan: dict, test_cases: dict, sprint_summaries: list = Non
     )
 
     txt = call_llm(prompt, temperature=0.1, timeout=60)
-    if txt.startswith("```"):
-        txt = txt.split("```")[1]
-        if txt.startswith("json"): txt = txt[4:]
-    result = json.loads(txt.strip())
+    result = parse_llm_json(txt, fallback={
+        "verdict":    "PAUSE",
+        "confidence": 0.0,
+        "reasons":    ["Go/No-Go decision could not be parsed — manual review required."],
+        "conditions": [],
+        "note":       "Returned fallback due to JSON parsing failure",
+    })
     print(f"[DECISION] Verdict: {result.get('verdict')}, Confidence: {result.get('confidence')}")
     return result

@@ -4,9 +4,7 @@
 # executable Rundeck health check commands.
 # These run AFTER deployment to verify success criteria.
 
-import json
-
-from decision_engine.llm_client import call_llm
+from decision_engine.llm_client import call_llm, parse_llm_json
 
 
 # ─────────────────────────────────────────────────────────
@@ -101,14 +99,10 @@ POST-DEPLOYMENT VERIFICATION TARGETS:
 """
 
     content = call_llm(prompt, temperature=0.1, timeout=120)
-
-    if content.startswith("```"):
-        content = content.split("```")[1]
-        if content.startswith("json"):
-            content = content[4:]
-        content = content.strip()
-
-    return json.loads(content)
+    return parse_llm_json(content, fallback={
+        "health_checks": [],
+        "note": "Health check generation encountered a formatting issue — fallback empty checks",
+    })
 
 
 # ─────────────────────────────────────────────────────────

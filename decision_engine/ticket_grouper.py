@@ -1,6 +1,6 @@
 import json
 
-from decision_engine.llm_client import call_llm
+from decision_engine.llm_client import call_llm, parse_llm_list
 
 
 def detect_ticket_groups(tickets_context: list) -> list:
@@ -59,7 +59,6 @@ TICKETS WITH FULL CONTEXT:
 """
 
     content = call_llm(prompt, temperature=0.1, timeout=60)
-    if content.startswith("```"):
-        content = content.split("```")[1]
-        if content.startswith("json"): content = content[4:]
-    return json.loads(content.strip())
+    groups = parse_llm_list(content, fallback=[])
+    # Ensure every item is a dict — guard against string items
+    return [g for g in groups if isinstance(g, dict)]

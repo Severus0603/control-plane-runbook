@@ -51,7 +51,7 @@ st.caption("Enter a ticket key directly — or search by keyword and sprint to f
 
 mode = st.radio(
     "How do you want to load a ticket?",
-    ["🔑 Direct Ticket Key", "🔎 Keyword / Sprint Search"],
+    ["🔑 Direct Ticket Key", "🔎 Keyword / Sprint Search", "🗂️ Group Execution"],
     horizontal=True,
     key="stage1_mode"
 )
@@ -87,7 +87,7 @@ if mode == "🔑 Direct Ticket Key":
                 st.error(str(e))
 
 # ── MODE B — Keyword + Sprint search ─────────────────────
-else:
+elif mode == "🔎 Keyword / Sprint Search":
     s1, s2, s3 = st.columns([2, 2, 1])
     with s1:
         sd_keyword = st.text_input("Keyword", placeholder="e.g. payment gateway, login...", key="sd_keyword")
@@ -315,6 +315,35 @@ else:
                             st.success(f"✅ {key} loaded — scroll down to Stage 2")
                         except Exception as e:
                             st.error(str(e))
+
+# ── MODE C — Group Execution ──────────────────────────────
+if mode == "🗂️ Group Execution":
+    gc1, gc2 = st.columns([1, 3])
+    with gc1:
+        g_group_type = st.selectbox("Group Type", ["release", "sprint", "label"], key="g_group_type_s1")
+    with gc2:
+        g_group_value = st.text_input("Group Value", placeholder="e.g. v2.0 / Sprint 5 / payments", key="g_group_value_s1")
+
+    if st.button("🚀 Run Group Pipeline", type="primary", key="g_run_group_s1_btn"):
+        if not g_group_value:
+            st.warning("Enter a group value")
+        else:
+            with st.spinner(f"Running pipeline for {g_group_type}: {g_group_value}..."):
+                try:
+                    payload = {"mode": "group", "group_type": g_group_type, "group_value": g_group_value}
+                    g_resp = requests.post(
+                        "http://localhost:8000/run-control-plane",
+                        json=payload, timeout=300
+                    )
+                    g_resp.raise_for_status()
+                    st.session_state["group_exec_result"] = g_resp.json()
+                    st.success("Done")
+                except Exception as e:
+                    st.error(str(e))
+
+    if "group_exec_result" in st.session_state:
+        with st.expander("Group Execution Result", expanded=True):
+            st.json(st.session_state["group_exec_result"])
 
 _came_from_discovery = (
     "ticket" in st.session_state and
@@ -605,40 +634,63 @@ if "plan" in st.session_state:
             unsafe_allow_html=True
         )
 
-    rb_card("Summary",        plan.get("summary", ""))
-    rb_card("Probable Cause", plan.get("probable_cause", ""))
-    rb_card("Pre-checks",     plan.get("pre_checks", []), is_list=True)
+    # ── Section 1: Deployment Summary ────────────────────────
+    st.markdown("### 1. Deployment Summary")
+    rb_card("Summary", plan.get("summary", ""))
+    if plan.get("probable_cause"):
+        rb_card("Why These Changes", plan.get("probable_cause", ""))
 
-    if plan.get("steps"):
+    # ── Section 2: Deployment Scope ──────────────────────────
+    if plan.get("deployment_scope"):
+        st.markdown("### 2. Deployment Scope")
+        rb_card("Scope", plan.get("deployment_scope", ""))
+
+    # ── Section 3: Pre-Deployment Checks ─────────────────────
+    if plan.get("pre_checks"):
+        st.markdown("### 3. Pre-Deployment Checks")
+        rb_card("Pre-Deployment Checks", plan.get("pre_checks", []), is_list=True)
+
+    # ── Section 4: Deployment Steps ──────────────────────────
+    raw_steps = plan.get("steps") or []
+    if not isinstance(raw_steps, list):
+        raw_steps = []
+    safe_steps = [s if isinstance(s, dict) else {"description": str(s), "actions": []} for s in raw_steps]
+    if safe_steps:
         import html
+        st.markdown("### 4. Deployment Steps")
         steps_items = ""
-        for idx, step in enumerate(plan["steps"], 1):
-            cmds = "\n".join(step.get("commands", []))
+        for idx, step in enumerate(safe_steps, 1):
+            actions_raw = step.get("actions") or step.get("commands") or []
+            actions_html = "".join(
+                f'<li style="margin:0.3rem 0;color:#2d3e46">{html.escape(str(a))}</li>'
+                for a in actions_raw if a
+            )
             steps_items += (
-                f'<div style="margin-bottom:1rem">'
-                f'<p><strong>{idx}. {html.escape(step.get("description",""))}</strong></p>'
-                f'<pre style="background:#1e1e2e;color:#cdd6f4;padding:1rem;border-radius:8px;'
-                f'font-size:0.85rem;overflow-x:auto">{html.escape(cmds)}</pre></div>'
+                f'<div style="margin-bottom:1.2rem">'
+                f'<p style="margin:0 0 0.4rem 0"><strong style="color:#193646">{idx}. {html.escape(str(step.get("description", "")))}</strong></p>'
+                f'<ul style="margin:0 0 0 1.2rem;padding:0">{actions_html}</ul>'
+                f'</div>'
             )
         st.markdown(
             f'<div class="rb-card"><div class="rb-eyebrow">Runbook Section</div>'
-            f'<div class="rb-title">Resolution Steps</div>'
+            f'<div class="rb-title">Deployment Steps</div>'
             f'<div class="rb-body">{steps_items}</div></div>',
             unsafe_allow_html=True
         )
 
-    groups = plan.get("groups", [])
+    raw_groups = plan.get("groups") or []
+    groups = [g for g in raw_groups if isinstance(g, dict)] if isinstance(raw_groups, list) else []
     if groups:
         import html as _html
         type_bg  = {"deployment": "D9E1F2", "bugfix": "FDECEA", "feature": "E8F5E9", "migration": "FFF3E0", "testing": "EDE7F6"}
         type_hdr = {"deployment": "1F4E78", "bugfix": "C0392B", "feature": "1A6B3A", "migration": "B7860B", "testing": "4A235A"}
         for grp in groups:
-            gtype    = grp.get("type", "deployment")
-            gtickets = ", ".join(grp.get("tickets", []))
-            gname    = grp.get("name", "")
+            gtype    = str(grp.get("type") or "deployment")
+            gtickets = ", ".join(str(t) for t in (grp.get("tickets") or []))
+            gname    = str(grp.get("name") or "")
             bg       = type_bg.get(gtype, "D9E1F2")
             hdr      = type_hdr.get(gtype, "1F4E78")
-            greason  = grp.get("reason", "")
+            greason  = str(grp.get("reason") or "")
             st.markdown(
                 f'<div style="border-left:4px solid #{hdr};background:#{bg};padding:0.8rem 1rem;'
                 f'border-radius:8px;margin:1rem 0 0.5rem 0">'
@@ -651,29 +703,93 @@ if "plan" in st.session_state:
             )
             col_l, col_r = st.columns(2)
             with col_l:
-                if grp.get("pre_checks"):
+                pre_checks = grp.get("pre_checks") or []
+                if pre_checks and isinstance(pre_checks, list):
                     st.markdown("**Pre-checks**")
-                    for i, c in enumerate(grp["pre_checks"], 1):
+                    for i, c in enumerate(pre_checks, 1):
                         st.write(f"{i}. {c}")
-                if grp.get("validation"):
+                validation = grp.get("validation") or []
+                if validation and isinstance(validation, list):
                     st.markdown("**Validation**")
-                    for i, v in enumerate(grp["validation"], 1):
+                    for i, v in enumerate(validation, 1):
                         st.write(f"{i}. {v}")
             with col_r:
                 if grp.get("rollback"):
                     st.markdown("**Rollback**")
-                    st.error(grp["rollback"])
-            if grp.get("steps"):
+                    st.error(str(grp["rollback"]))
+            grp_steps = grp.get("steps") or []
+            safe_grp_steps = [s if isinstance(s, dict) else {"description": str(s), "actions": []} for s in grp_steps]
+            if safe_grp_steps:
                 st.markdown("**Steps**")
-                for idx, step in enumerate(grp["steps"], 1):
-                    cmds = "\n".join(step.get("commands", []))
-                    st.markdown(f"*{idx}. {_html.escape(step.get('description',''))}*")
-                    st.code(cmds, language="bash")
+                for idx, step in enumerate(safe_grp_steps, 1):
+                    actions_raw = step.get("actions") or step.get("commands") or []
+                    st.markdown(f"**{idx}. {str(step.get('description', ''))}**")
+                    for action in actions_raw:
+                        st.write(f"  - {action}")
             st.markdown("---")
 
-    rb_card("Validation", plan.get("validation", []), is_list=True)
-    rb_card("Escalation", plan.get("escalation", ""))
-    rb_card("Rollback",   plan.get("rollback",   ""))
+    # ── Section 5: Validation ─────────────────────────────────
+    val = plan.get("validation") or {}
+    if isinstance(val, dict):
+        val_sections = {
+            "Functional Validation": val.get("functional") or [],
+            "API Validation":        val.get("api") or [],
+            "Database Validation":   val.get("database") or [],
+            "Performance Validation": val.get("performance") or [],
+        }
+        if any(val_sections.values()):
+            st.markdown("### 5. Validation Steps")
+            for section_title, checks in val_sections.items():
+                if checks:
+                    st.markdown(f"**{section_title}**")
+                    for i, c in enumerate(checks, 1):
+                        st.write(f"{i}. {c}")
+    elif isinstance(val, list) and val:
+        st.markdown("### 5. Validation Steps")
+        rb_card("Validation", val, is_list=True)
+
+    # ── Section 6: Rollback Plan ──────────────────────────────
+    if plan.get("rollback"):
+        st.markdown("### 6. Rollback Plan")
+        rb_card("Rollback Procedure", plan.get("rollback", ""))
+
+    # ── Section 7: Risk & Impact ──────────────────────────────
+    risk_level  = plan.get("risk_level", "")
+    risk_impact = plan.get("risk_impact", "")
+    if risk_level or risk_impact:
+        st.markdown("### 7. Risk & Impact")
+        risk_color = {"Low": "🟢", "Medium": "🟡", "High": "🔴"}.get(risk_level, "⚪")
+        if risk_level:
+            st.markdown(f"**Risk Level:** {risk_color} {risk_level}")
+        if risk_impact:
+            st.markdown(f"**Possible Impact:** {risk_impact}")
+
+    # ── Section 8: Deployment Decision ───────────────────────
+    verdict      = plan.get("verdict", "")
+    verdict_just = plan.get("verdict_justification", "")
+    if verdict:
+        st.markdown("### 8. Deployment Decision")
+        verdict_color = {"GO": "🟢", "PAUSE": "🟡", "ROLLBACK": "🔴"}.get(verdict, "⚪")
+        st.markdown(f"**Decision:** {verdict_color} **{verdict}**")
+        if verdict_just:
+            st.caption(verdict_just)
+
+    # ── Section 9: Escalation Plan ───────────────────────────
+    if plan.get("escalation"):
+        st.markdown("### 9. Escalation Plan")
+        rb_card("Escalation", plan.get("escalation", ""))
+
+    # ── Section 10: Estimated Timing ─────────────────────────
+    timing = plan.get("estimated_timing")
+    if isinstance(timing, dict) and any(timing.values()):
+        st.markdown("### 10. Estimated Timing")
+        col1, col2, col3 = st.columns(3)
+        with col1:
+            st.metric("Deployment", timing.get("deployment", "—"))
+        with col2:
+            st.metric("Validation", timing.get("validation", "—"))
+        with col3:
+            st.metric("Rollback", timing.get("rollback", "—"))
 
     conf_docs = st.session_state.get("confluence_docs", [])
     if conf_docs:
@@ -1090,3 +1206,60 @@ else:
         st.divider()
         st.markdown("### Pipeline Complete")
         render_progress()
+
+
+# ══════════════════════════════════════════════════════════
+# GROUP EXECUTION MODE
+# ══════════════════════════════════════════════════════════
+st.divider()
+st.markdown("## Group Execution Mode")
+st.caption("Run the full pipeline against a release, sprint, or label instead of a single ticket")
+
+exec_mode = st.selectbox("Select Mode", ["ticket", "group"], key="group_exec_mode")
+
+if exec_mode == "ticket":
+    g_ticket_id = st.text_input("Ticket ID", placeholder="e.g. DEV-123", key="g_ticket_id")
+    if st.button("Run Ticket Pipeline", type="primary", key="g_run_ticket_btn"):
+        if not g_ticket_id:
+            st.warning("Enter a ticket ID")
+        else:
+            with st.spinner(f"Running pipeline for {g_ticket_id}..."):
+                try:
+                    payload = {"mode": "ticket", "ticket_id": g_ticket_id}
+                    g_result = requests.post(
+                        "http://localhost:8000/run-control-plane",
+                        json=payload, timeout=300
+                    )
+                    g_result.raise_for_status()
+                    st.session_state["group_exec_result"] = g_result.json()
+                    st.success("Done")
+                except Exception as e:
+                    st.error(str(e))
+
+else:
+    g_col1, g_col2 = st.columns(2)
+    with g_col1:
+        group_type = st.selectbox("Group Type", ["release", "sprint", "label"], key="g_group_type")
+    with g_col2:
+        group_value = st.text_input("Group Value", placeholder="e.g. v2.0 / Sprint 5 / payments", key="g_group_value")
+
+    if st.button("Run Group Pipeline", type="primary", key="g_run_group_btn"):
+        if not group_value:
+            st.warning("Enter a group value")
+        else:
+            with st.spinner(f"Running group pipeline for {group_type}: {group_value}..."):
+                try:
+                    payload = {"mode": "group", "group_type": group_type, "group_value": group_value}
+                    g_result = requests.post(
+                        "http://localhost:8000/run-control-plane",
+                        json=payload, timeout=300
+                    )
+                    g_result.raise_for_status()
+                    st.session_state["group_exec_result"] = g_result.json()
+                    st.success("Done")
+                except Exception as e:
+                    st.error(str(e))
+
+if "group_exec_result" in st.session_state:
+    with st.expander("Group Execution Result", expanded=True):
+        st.json(st.session_state["group_exec_result"])

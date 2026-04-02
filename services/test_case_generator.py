@@ -1,8 +1,7 @@
-import json
 import time
 import re
 
-from decision_engine.llm_client import call_llm
+from decision_engine.llm_client import call_llm, parse_llm_json
 
 
 # ─────────────────────────────────────────────────────────
@@ -302,24 +301,30 @@ JIRA CONTEXT — use only what is below, nothing else:
 # Parse LLM response safely
 # ─────────────────────────────────────────────────────────
 def _parse_response(content: str) -> dict:
-    content = content.strip()
-    if content.startswith("```"):
-        lines = [l for l in content.split("\n") if not l.strip().startswith("```")]
-        content = "\n".join(lines).strip()
-
-    start = content.find("{")
-    end   = content.rfind("}") + 1
-    if start == -1 or end == 0:
-        raise ValueError("No JSON object found in response")
-
-    return json.loads(content[start:end])
+    return parse_llm_json(content, fallback={
+        "test_suite":       {"P1": [], "P2": [], "P3": []},
+        "coverage_summary": "Test case generation encountered a formatting issue.",
+        "risk_level":       "UNKNOWN",
+        "note":             "Returned fallback due to JSON parsing failure",
+    })
 
 
 # ─────────────────────────────────────────────────────────
 # Recount coverage from actual suite — never trust LLM count
 # ─────────────────────────────────────────────────────────
 def _fix_coverage_summary(result: dict) -> dict:
-    suite   = result.get("test_suite", [])
+    raw = result.get("test_suite", [])
+    # Flatten dict-shaped suite ({"P1": [...], "P2": [...]}) into a list
+    if isinstance(raw, dict):
+        suite = []
+        for v in raw.values():
+            if isinstance(v, list):
+                suite.extend([t for t in v if isinstance(t, dict)])
+    elif isinstance(raw, list):
+        suite = [t for t in raw if isinstance(t, dict)]
+    else:
+        suite = []
+    result["test_suite"] = suite  # always store as flat list
     cat_map = {
         "functional": 0, "edge_cases": 0, "negative": 0,
         "integration": 0, "regression": 0, "reproduction": 0,

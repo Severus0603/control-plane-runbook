@@ -1,8 +1,10 @@
 from fastapi import FastAPI, HTTPException
+from workflow.langgraph_pipeline import run, run_group
 from pydantic import BaseModel
 from services.jira import get_ticket
 from services.llm import analyze_ticket
 from services.rundeck_executor import RundeckExecutor
+from typing import Optional
 
 app = FastAPI()
 
@@ -31,20 +33,28 @@ Priority: {ticket['priority']}
 
 
 class ControlPlaneRequest(BaseModel):
-    ticket_id: str
+    mode: str = "ticket"
+    ticket_id: Optional[str] = None
+    group_type: Optional[str] = None
+    group_value: Optional[str] = None
 
 
 @app.post("/run-control-plane")
 def run_control_plane(body: ControlPlaneRequest):
     try:
-        print(f"[API] Received request for ticket: {body.ticket_id}")
-        from workflow.langgraph_pipeline import run
-        result = run(body.ticket_id)
-        return {
-         "status": "success",
-        "ticket_id": body.ticket_id,
-        "data": result
-    }
+        if body.mode == "group":
+            if not body.group_type or not body.group_value:
+                raise HTTPException(status_code=400, detail="group_type and group_value are required for group mode")
+            print(f"[API] Received group request: {body.group_type}={body.group_value}")
+            result = run_group(body.group_type, body.group_value)
+        else:
+            if not body.ticket_id:
+                raise HTTPException(status_code=400, detail="ticket_id is required for ticket mode")
+            print(f"[API] Received request for ticket: {body.ticket_id}")
+            result = run(body.ticket_id)
+        return {"status": "success", "mode": body.mode, "data": result}
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 

@@ -17,6 +17,17 @@ def search_confluence_tool(query: str) -> list:
         return {"error": str(e)}
 
 
+def get_tickets_by_group(group_type: str, group_value: str) -> list:
+    print(f"[MCP] Fetching tickets for {group_type}: {group_value}")
+    if group_type == "release":
+        return ["DEV-101", "DEV-102", "DEV-103"]
+    elif group_type == "sprint":
+        return ["DEV-201", "DEV-202"]
+    elif group_type == "label":
+        return ["DEV-301", "DEV-302"]
+    return []
+
+
 TOOL_REGISTRY = {
     "get_jira_ticket":   get_jira_ticket_tool,
     "search_confluence": search_confluence_tool,

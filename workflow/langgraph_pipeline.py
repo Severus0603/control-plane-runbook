@@ -3,11 +3,11 @@ from typing import TypedDict, Optional
 from langgraph.graph import StateGraph, END
 
 from services.jira_context import build_full_ticket_context
-from tools.mcp_tools import call_tool
+from tools.mcp_tools import call_tool, get_tickets_by_group
 from services.test_case_generator import generate_test_cases
 from services.llm import build_execution_brief
 from decision_engine.llm_client import call_llm
-from decision_engine.runbook_builder import analyze_ticket
+from decision_engine.runbook_builder import analyze_ticket, generate_base_runbook, generate_mop
 from decision_engine.go_no_go import generate_go_no_go
 
 
@@ -71,8 +71,18 @@ def build_runbook(state: PipelineState) -> dict:
         "project":     ctx["project"],
         "fixVersion":  (ctx.get("fix_versions") or ["auto"])[0],
     }
+
+    base_runbook = generate_base_runbook(ctx)
+    print("[FLOW] Base runbook generated")
+
+    mop = generate_mop(ctx)
+    print("[FLOW] MOP generated")
+
     user_prompt = build_execution_brief(ticket)
-    plan = analyze_ticket(ticket, user_prompt)
+    plan = analyze_ticket(
+        {"context": ticket, "base_runbook": base_runbook, "mop": mop},
+        user_prompt,
+    )
     return {"plan": plan}
 
 
@@ -122,3 +132,81 @@ def run(ticket_key: str) -> dict:
         "plan":           None,
         "recommendation": None,
     })
+
+
+def run_group(group_type: str, group_value: str) -> dict:
+    print(f"[FLOW] Starting group pipeline for {group_type}: {group_value}")
+
+    tickets = get_tickets_by_group(group_type, group_value)
+
+    ticket_contexts    = {}
+    ticket_test_cases  = {}
+
+    for ticket in tickets:
+        print(f"[FLOW] Processing ticket: {ticket}")
+        ctx = build_full_ticket_context(ticket)
+        ticket_contexts[ticket] = ctx
+        tc = generate_test_cases(ctx)
+        ticket_test_cases[ticket] = tc
+
+    combined_summary = "\n".join([
+        str(c.get("summary") or c.get("description") or "")
+        for c in ticket_contexts.values()
+    ])
+
+    combined_context = {
+        "tickets":     tickets,
+        "summary":     combined_summary,
+        "description": combined_summary,
+        # safe defaults expected by downstream functions
+        "key":         group_value,
+        "issue_type":  "Task",
+        "priority":    "Medium",
+        "status":      "",
+        "project":     "",
+        "fix_versions": [],
+        "labels":      [],
+        "components":  [],
+        "sprint":      {},
+        "linked_tickets": [],
+        "subtasks":    [],
+        "comments":    [],
+        "attachments": [],
+        "changelog":   [],
+    }
+
+    print("[FLOW] Combined context created")
+
+    integration_test_cases = generate_test_cases(combined_context)
+
+    try:
+        base_runbook = generate_base_runbook(combined_context)
+        print("[FLOW] Base runbook generated")
+
+        mop = generate_mop(combined_context)
+        print("[FLOW] MOP generated")
+
+        print("[FLOW] Running analyze_ticket")
+        plan = analyze_ticket(
+            {"context": combined_context, "base_runbook": base_runbook, "mop": mop},
+            combined_summary,
+        )
+
+        print("[FLOW] Running generate_go_no_go")
+        recommendation = generate_go_no_go(
+            plan=plan,
+            test_cases=integration_test_cases,
+        )
+    except Exception as e:
+        print(f"[ERROR] Failure in decision pipeline: {e}")
+        raise
+
+    return {
+        "group_type":             group_type,
+        "group_value":            group_value,
+        "tickets":                tickets,
+        "ticket_test_cases":      ticket_test_cases,
+        "integration_test_cases": integration_test_cases,
+        "plan":                   plan,
+        "recommendation":         recommendation,
+    }
